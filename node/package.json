@@ -1,0 +1,10 @@
+{
+  "name": "ltd24-agent-api",
+  "version": "1.0.0",
+  "description": "Ltd24 public agent API: REST, MCP, OAuth 2.0, NLWeb",
+  "main": "app.js",
+  "scripts": { "start": "node app.js" },
+  "engines": { "node": ">=16" },
+  "license": "UNLICENSED",
+  "private": true
+}

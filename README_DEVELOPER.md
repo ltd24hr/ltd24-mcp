@@ -1,3 +1,5 @@
+> **Live now:** the production server is the Node.js version in `node/`, running at `https://ltd24.co.uk/api/mcp` (MCP) and `https://ltd24.co.uk/api/v1` (REST). The Python version below is the original prototype.
+
 # Ltd24 MCP server — developer notes
 
 Public, read-only MCP server (no auth, no personal data) that exposes Ltd24's plans and prices
