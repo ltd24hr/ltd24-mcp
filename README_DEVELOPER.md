@@ -33,3 +33,10 @@ to AI assistants. Python + FastMCP, Streamable HTTP transport, endpoint `/mcp`.
 - Known inconsistencies on the website worth fixing: contact mailto links point to
   info@gasystems.ca; footer links mix ltd24ore.com and ltd24.co.uk; Spain/USA pages contain
   Italian/Spanish words in the English version; no Italian pricing page for Ireland.
+
+
+## SDK, CLI and skills
+
+- `sdk/` – the `ltd24` npm package: JavaScript SDK (`require('ltd24')`) and CLI (`npx ltd24 plans uk`). Published to npm by `.github/workflows/publish-npm.yml` when the repository secret `NPM_TOKEN` is set.
+- `skills/` – agent skills (SKILL.md) for skills.sh: `ltd24`, `ltd24-compare-countries`, `ltd24-mcp-setup`. Install with `npx skills add ltd24hr/ltd24-mcp`.
+- `server.json` – entry in the official MCP Registry (`uk.co.ltd24/ltd24`).

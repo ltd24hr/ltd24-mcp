@@ -1,0 +1,17 @@
+{
+  "name": "ltd24",
+  "version": "1.0.0",
+  "description": "Official Ltd24 SDK and CLI: company formation and accounting plans, prices and comparisons for the UK, Ireland, the USA and Spain.",
+  "keywords": ["ltd24", "company formation", "uk ltd", "accounting", "llc", "mcp", "api", "sdk", "cli"],
+  "homepage": "https://ltd24.co.uk/developers",
+  "repository": { "type": "git", "url": "git+https://github.com/ltd24hr/ltd24-mcp.git", "directory": "sdk" },
+  "bugs": { "url": "https://github.com/ltd24hr/ltd24-mcp/issues", "email": "info@ltd24ore.com" },
+  "author": "24 Tax and Consulting Ltd (Ltd24) <info@ltd24ore.com> (https://ltd24.co.uk)",
+  "license": "MIT",
+  "main": "index.js",
+  "types": "index.d.ts",
+  "bin": { "ltd24": "cli.js" },
+  "files": ["index.js", "index.d.ts", "cli.js", "README.md", "LICENSE"],
+  "engines": { "node": ">=18" },
+  "mcpName": "uk.co.ltd24/ltd24"
+}
