@@ -1,0 +1,18 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "uk.co.ltd24/ltd24",
+  "title": "Ltd24 – company formation and accounting abroad",
+  "description": "Plans, prices and comparisons for UK, Irish, US and Spanish companies; free consultation links.",
+  "version": "1.0.0",
+  "websiteUrl": "https://ltd24.co.uk/developers",
+  "repository": {
+    "url": "https://github.com/ltd24hr/ltd24-mcp",
+    "source": "github"
+  },
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://ltd24.co.uk/api/mcp"
+    }
+  ]
+}
