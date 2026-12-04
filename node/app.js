@@ -184,14 +184,14 @@ function searchIndex(L) {
   ]) docs.push({ url: SITE + u, name: n, description: t, type: 'WebPage', text: n + ' ' + t });
   return docs;
 }
-function ask(text, L) {
+function ask(text, L, max) {
   const terms = String(text || '').toLowerCase().normalize('NFKD').replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/).filter(w => w.length > 2);
   const docs = searchIndex(L).map(d => {
     const hay = (d.name + ' ' + d.text + ' ' + d.description).toLowerCase();
     let s = 0; for (const w of terms) if (hay.includes(w)) s += 1;
     for (const k of Object.keys(COUNTRIES)) if (terms.some(w => COUNTRIES[k].aliases.includes(w)) && d.name.toLowerCase().includes(COUNTRIES[k].name.toLowerCase().split(' ')[0])) s += 2;
     return Object.assign({ score: s }, d);
-  }).filter(d => d.score > 0).sort((a, b) => b.score - a.score).slice(0, 10);
+  }).filter(d => d.score > 0).sort((a, b) => b.score - a.score).slice(0, max || 10);
   return docs.map(d => ({ url: d.url, name: d.name, site: SITE, score: d.score, description: d.description, schema_object: d.schema || { '@type': d.type, name: d.name, url: d.url } }));
 }
 
@@ -276,18 +276,30 @@ function rateLimit(req, res) {
 }
 // idempotency for POST
 const IDEM = new Map();
+const JOBS = new Map();
 function idem(req, key) { if (!key) return null; const v = IDEM.get(key); if (v && v.exp > Date.now()) return v; return null; }
 function idemSave(key, status, body) { if (!key) return; IDEM.set(key, { status, body, exp: Date.now() + 86400000 }); if (IDEM.size > 2000) { const now = Date.now(); for (const [k, v] of IDEM) if (v.exp < now) IDEM.delete(k); } }
 
 // ---------- MCP ----------
+const OUT_OBJ = { type: 'object', additionalProperties: true };
+const PLAN_S = { type: 'object', properties: { id: { type: 'string' }, name: { type: 'string' }, price: { type: 'object' }, includes: { type: 'array', items: { type: 'string' } } } };
+const OUT = {
+  get_company_info: { type: 'object', properties: { name: { type: 'string' }, legal_name: { type: 'string' }, services: { type: 'array', items: { type: 'string' } }, contacts: { type: 'object' }, offices: { type: 'object' }, free_consultation: { type: 'string' }, disclaimer: { type: 'string' } }, required: ['name', 'contacts'] },
+  list_plans: { type: 'object', properties: { country: { type: 'string' }, entity: { type: 'string' }, currency: { type: 'string' }, plans: { type: 'array', items: PLAN_S }, pricing_page: { type: 'string' }, disclaimer: { type: 'string' } }, required: ['country', 'plans'] },
+  compare_jurisdictions: { type: 'object', properties: { currency: { type: 'string' }, jurisdictions: { type: 'array', items: { type: 'object' } }, disclaimer: { type: 'string' } }, required: ['jurisdictions'] },
+  recommend_plan: { type: 'object', properties: { country: { type: 'string' }, recommended_plan: PLAN_S, reasons: { type: 'array', items: { type: 'string' } }, alternatives: { type: 'array', items: { type: 'object' } }, disclaimer: { type: 'string' } }, required: ['recommended_plan', 'reasons'] },
+  create_booking_link: { type: 'object', properties: { booking_url: { type: 'string' }, whatsapp_url: { type: 'string' }, note: { type: 'string' } }, required: ['booking_url'] },
+  search_site: { type: 'object', properties: { results: { type: 'array', items: { type: 'object', properties: { url: { type: 'string' }, name: { type: 'string' }, description: { type: 'string' } } } } }, required: ['results'] },
+};
 const MCP_TOOLS = [
-  { name: 'get_company_info', title: 'Get company info', description: 'Who Ltd24 is: services, jurisdictions, languages, contacts, offices and reviews.', inputSchema: { type: 'object', properties: { language: { type: 'string', enum: LANGS, description: 'Reply language (en, it, es, fr, de, pt).' } }, additionalProperties: false }, annotations: { readOnlyHint: true, openWorldHint: false } },
-  { name: 'list_plans', title: 'List plans and prices', description: 'All Ltd24 plans and prices (EUR) for one jurisdiction: uk, ie, us or es.', inputSchema: { type: 'object', properties: { country: { type: 'string', description: 'Jurisdiction: uk, ie, us or es (country names also accepted).' }, language: { type: 'string', enum: LANGS, description: 'Language of plan names and descriptions.' } }, required: ['country'], additionalProperties: false }, annotations: { readOnlyHint: true, openWorldHint: false } },
-  { name: 'compare_jurisdictions', title: 'Compare jurisdictions', description: 'Compare entity types and Ltd24 plan prices across the UK, Ireland, the USA and Spain.', inputSchema: { type: 'object', properties: { countries: { type: 'array', items: { type: 'string' }, description: 'Jurisdictions to compare (default: all four).' }, language: { type: 'string', enum: LANGS, description: 'Reply language.' } }, additionalProperties: false }, annotations: { readOnlyHint: true, openWorldHint: false } },
-  { name: 'recommend_plan', title: 'Recommend a plan', description: 'Suggest the most suitable Ltd24 plan for a jurisdiction from a few facts about the business.', inputSchema: { type: 'object', properties: { country: { type: 'string', description: 'Jurisdiction: uk, ie, us or es.' }, annual_turnover_eur: { type: 'number', description: 'Expected yearly turnover in EUR.' }, needs_vat: { type: 'boolean', description: 'True if the company needs VAT registration and returns.' }, needs_oss: { type: 'boolean', description: 'UK: true if EU OSS filings are needed.' }, needs_self_assessment: { type: 'boolean', description: 'UK: true if the director needs a Self Assessment return.' }, trading: { type: 'boolean', description: 'UK: true if the company trades actively.' }, members: { type: 'integer', description: 'USA: number of LLC members.' }, needs_bookkeeping: { type: 'boolean', description: 'USA: true if the LLC needs ongoing bookkeeping or has US income.' }, invoices_per_year: { type: 'integer', description: 'Spain: invoices per year.' }, only_incorporation: { type: 'boolean', description: 'Ireland/Spain: true if only the formation is needed.' }, language: { type: 'string', enum: LANGS, description: 'Reply language.' } }, required: ['country'], additionalProperties: false }, annotations: { readOnlyHint: true, openWorldHint: false } },
-  { name: 'create_booking_link', title: 'Create a free consultation booking link', description: 'Create a pre-filled link where the user books a free consultation with Ltd24. Nothing is booked until the user confirms on Calendly.', inputSchema: { type: 'object', properties: { name: { type: 'string', description: 'User name to pre-fill (optional).' }, email: { type: 'string', description: 'User email to pre-fill (optional).' }, topic: { type: 'string', description: 'Short description of what the user needs.' }, language: { type: 'string', enum: LANGS, description: 'Reply language.' } }, additionalProperties: false }, annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true } },
-  { name: 'search_site', title: 'Search the site', description: 'Search Ltd24 pages, plans and guides by keywords and get matching URLs.', inputSchema: { type: 'object', properties: { query: { type: 'string', description: 'What to look for, e.g. "VAT UK plan".' }, language: { type: 'string', enum: LANGS, description: 'Language of the pages.' } }, required: ['query'], additionalProperties: false }, annotations: { readOnlyHint: true, openWorldHint: false } },
+  { name: 'get_company_info', title: 'Get company info', description: 'Use when the user asks who Ltd24 is or how to contact them. Returns the company profile: services, the four jurisdictions, languages spoken, emails, phone/WhatsApp, office addresses, reviews link and the free consultation link.', inputSchema: { type: 'object', properties: { language: { type: 'string', enum: LANGS, description: 'Reply language (en, it, es, fr, de, pt).' } }, additionalProperties: false }, outputSchema: OUT_OBJ, annotations: { readOnlyHint: true, openWorldHint: false } },
+  { name: 'list_plans', title: 'List plans and prices', description: 'Use when the user asks what Ltd24 costs or what a plan includes in one country. Returns every plan for that jurisdiction (uk, ie, us or es) with price in EUR (monthly, yearly or one-off), who it is for, limits and the full list of included services.', inputSchema: { type: 'object', properties: { country: { type: 'string', description: 'Jurisdiction: uk, ie, us or es (country names also accepted).' }, language: { type: 'string', enum: LANGS, description: 'Language of plan names and descriptions.' } }, required: ['country'], additionalProperties: false }, outputSchema: OUT_OBJ, annotations: { readOnlyHint: true, openWorldHint: false } },
+  { name: 'compare_jurisdictions', title: 'Compare jurisdictions', description: 'Use when the user is choosing between countries for a company abroad. Returns, for each of the UK, Ireland, the USA and Spain, the legal entity, a summary, tax notes, the number of plans and every plan with its EUR price.', inputSchema: { type: 'object', properties: { countries: { type: 'array', items: { type: 'string' }, description: 'Jurisdictions to compare (default: all four).' }, language: { type: 'string', enum: LANGS, description: 'Reply language.' } }, additionalProperties: false }, outputSchema: OUT_OBJ, annotations: { readOnlyHint: true, openWorldHint: false } },
+  { name: 'recommend_plan', title: 'Recommend a plan', description: 'Use after you know the country and a few facts about the business (VAT, trading, turnover, LLC members, invoices). Returns the single best Ltd24 plan with its price and inclusions, the reasons for the choice and the alternative plans.', inputSchema: { type: 'object', properties: { country: { type: 'string', description: 'Jurisdiction: uk, ie, us or es.' }, annual_turnover_eur: { type: 'number', description: 'Expected yearly turnover in EUR.' }, needs_vat: { type: 'boolean', description: 'True if the company needs VAT registration and returns.' }, needs_oss: { type: 'boolean', description: 'UK: true if EU OSS filings are needed.' }, needs_self_assessment: { type: 'boolean', description: 'UK: true if the director needs a Self Assessment return.' }, trading: { type: 'boolean', description: 'UK: true if the company trades actively.' }, members: { type: 'integer', description: 'USA: number of LLC members.' }, needs_bookkeeping: { type: 'boolean', description: 'USA: true if the LLC needs ongoing bookkeeping or has US income.' }, invoices_per_year: { type: 'integer', description: 'Spain: invoices per year.' }, only_incorporation: { type: 'boolean', description: 'Ireland/Spain: true if only the formation is needed.' }, language: { type: 'string', enum: LANGS, description: 'Reply language.' } }, required: ['country'], additionalProperties: false }, outputSchema: OUT_OBJ, annotations: { readOnlyHint: true, openWorldHint: false } },
+  { name: 'create_booking_link', title: 'Create a free consultation booking link', description: 'Use when the user wants to talk to a Ltd24 accountant or is ready to start. Returns a pre-filled Calendly link for a free consultation and a WhatsApp link; nothing is booked until the user picks a time and confirms.', inputSchema: { type: 'object', properties: { name: { type: 'string', description: 'User name to pre-fill (optional).' }, email: { type: 'string', description: 'User email to pre-fill (optional).' }, topic: { type: 'string', description: 'Short description of what the user needs.' }, language: { type: 'string', enum: LANGS, description: 'Reply language.' } }, additionalProperties: false }, outputSchema: OUT_OBJ, annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true } },
+  { name: 'search_site', title: 'Search the site', description: 'Use when the user asks something about Ltd24 that the other tools do not cover, or wants a guide. Searches Ltd24 pages, plans and blog sections by keywords and returns ranked results with title, URL and a short description.', inputSchema: { type: 'object', properties: { query: { type: 'string', description: 'What to look for, e.g. "VAT UK plan".' }, language: { type: 'string', enum: LANGS, description: 'Language of the pages.' } }, required: ['query'], additionalProperties: false }, outputSchema: OUT_OBJ, annotations: { readOnlyHint: true, openWorldHint: false } },
 ];
+MCP_TOOLS.forEach(t => { if (OUT[t.name]) t.outputSchema = OUT[t.name]; });
 function runTool(name, a) {
   a = a || {};
   const L = lang(a.language);
@@ -339,8 +351,8 @@ function openapi() {
   const json = (ref, d) => ({ description: d || 'OK', content: { 'application/json': { schema: { $ref: '#/components/schemas/' + ref } } } });
   return {
     openapi: '3.1.0',
-    info: { title: 'Ltd24 Public API', version: VERSION, summary: 'Plans, prices and comparisons for company formation and accounting in the UK, Ireland, the USA and Spain.', description: 'Free public API by Ltd24 (24 Tax and Consulting Ltd). Read endpoints need no key. Creating booking links needs an OAuth 2.0 token with scope booking:write (self-serve: register a client, no approval needed). Errors use RFC 9457 problem details. Rate limit: 120 requests/minute per IP. MCP server: ' + BASE + '/mcp. Docs: ' + SITE + '/developers.html', contact: { name: 'Ltd24', email: 'info@ltd24ore.com', url: SITE + '/developers.html' }, termsOfService: SITE + '/condizioni-generali/', license: { name: 'Public information, free to use with attribution', url: SITE + '/developers.html' } },
-    servers: [{ url: BASE, description: 'Production' }],
+    info: { title: 'Ltd24 Public API', version: VERSION, 'x-api-lifecycle': { versioning: 'url-path', current: 'v1', deprecation_policy: SITE + '/developers.html#versioning', notice_period_months: 6 }, summary: 'Plans, prices and comparisons for company formation and accounting in the UK, Ireland, the USA and Spain.', description: 'Free public API by Ltd24 (24 Tax and Consulting Ltd). Read endpoints need no key. Creating booking links needs an OAuth 2.0 token with scope booking:write (self-serve: register a client, no approval needed). Errors use RFC 9457 problem details. Rate limit: 120 requests/minute per IP. Versioning: the major version is in the path (/v1); every response carries API-Version. Breaking changes ship only in a new major version, announced at least 6 months ahead; deprecated endpoints then return Deprecation and Sunset headers (RFC 9745/8594) and are listed at ' + SITE + '/developers.html#versioning. Sandbox: ' + BASE + '/sandbox. MCP server: ' + BASE + '/mcp. Docs: ' + SITE + '/developers.html', contact: { name: 'Ltd24', email: 'info@ltd24ore.com', url: SITE + '/developers.html' }, termsOfService: SITE + '/condizioni-generali/', license: { name: 'Public information, free to use with attribution', url: SITE + '/developers.html' } },
+    servers: [{ url: BASE, description: 'Production' }, { url: BASE + '/sandbox', description: 'Sandbox: same data and behaviour, booking links are test links and nothing is booked' }],
     externalDocs: { url: SITE + '/developers.html', description: 'Developer guide' },
     tags: [{ name: 'company' }, { name: 'plans' }, { name: 'booking' }, { name: 'search' }],
     paths: {
@@ -362,8 +374,11 @@ function openapi() {
         responses: { 200: json('Recommendation'), 400: err, 429: err, 500: err } } },
       '/v1/booking-links': { post: { operationId: 'createBookingLink', tags: ['booking'], summary: 'Create a free consultation booking link', description: 'Creates a pre-filled Calendly link for a free consultation. The user must confirm the booking. Requires scope booking:write.', security: [{ oauth2: ['booking:write'] }], parameters: [{ name: 'Idempotency-Key', in: 'header', required: false, description: 'Unique key to safely retry the request; the same response is returned for 24 hours.', schema: { type: 'string', maxLength: 200 } }], requestBody: { required: false, content: { 'application/json': { schema: { $ref: '#/components/schemas/BookingRequest' } } } }, responses: { 201: json('BookingLink', 'Created'), 400: err, 401: err, 403: err, 429: err, 500: err } } },
       '/v1/whoami': { get: { operationId: 'whoAmI', tags: ['booking'], summary: 'Inspect the current token', description: 'Returns the client and scopes of the access token.', security: [{ oauth2: [] }], responses: { 200: json('TokenInfo'), 401: err, 500: err } } },
-      '/v1/search': { get: { operationId: 'searchSite', tags: ['search'], summary: 'Search pages and plans', description: 'Keyword search over Ltd24 pages and plans.', parameters: [{ name: 'q', in: 'query', required: true, description: 'Keywords.', schema: { type: 'string' } }, langP], responses: { 200: json('SearchResults'), 400: err, 429: err, 500: err } } },
-      '/ask': { post: { operationId: 'nlwebAsk', tags: ['search'], summary: 'NLWeb ask', description: 'NLWeb v0.55 natural-language query endpoint. Set prefer.streaming=true for text/event-stream.', requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', properties: { query: { type: 'object', properties: { text: { type: 'string', description: 'The question.' } }, required: ['text'] }, prefer: { type: 'object', properties: { streaming: { type: 'boolean' } } } }, required: ['query'] } } } }, responses: { 200: { description: 'Results', content: { 'application/json': { schema: { type: 'object' } }, 'text/event-stream': { schema: { type: 'string' } } } }, 400: err, 429: err, 500: err } } },
+      '/v1/search': { get: { operationId: 'searchSite', tags: ['search'], summary: 'Search pages and plans', description: 'Keyword search over Ltd24 pages and plans. Cursor-paginated: pass page.next_cursor as cursor to get the next page.', parameters: [{ name: 'q', in: 'query', required: true, description: 'Keywords.', schema: { type: 'string' } }, { name: 'limit', in: 'query', required: false, description: 'Results per page (1-50, default 10).', schema: { type: 'integer', minimum: 1, maximum: 50, default: 10 } }, { name: 'cursor', in: 'query', required: false, description: 'Opaque cursor from page.next_cursor.', schema: { type: 'string' } }, langP], responses: { 200: json('SearchResults'), 400: err, 429: err, 500: err } } },
+      '/v1': { get: { operationId: 'getApiIndexAuthenticated', tags: ['booking'], summary: 'Authenticated API index', description: 'Returns the endpoints and the client of the access token. Unauthenticated calls get 401 with WWW-Authenticate pointing to the protected resource metadata.', security: [{ oauth2: [] }], responses: { 200: json('TokenInfo'), 401: err, 500: err } } },
+      '/v1/reports': { post: { operationId: 'createComparisonReport', tags: ['plans'], summary: 'Start a comparison report (async)', description: 'Starts a job that compares jurisdictions. Returns 202 with job_id and a status_url (also in the Location header) to poll until status is completed.', parameters: [{ name: 'Idempotency-Key', in: 'header', required: false, description: 'Unique key to retry safely; the same job is returned for 24 hours.', schema: { type: 'string' } }], requestBody: { required: false, content: { 'application/json': { schema: { type: 'object', properties: { countries: { type: 'array', items: { type: 'string', enum: ['uk', 'ie', 'us', 'es'] } }, language: { type: 'string', enum: LANGS } } } } } }, responses: { 202: { description: 'Accepted: poll status_url', headers: { Location: { description: 'Job status URL', schema: { type: 'string' } }, 'Retry-After': { description: 'Seconds to wait before polling', schema: { type: 'integer' } } }, content: { 'application/json': { schema: { $ref: '#/components/schemas/Job' } } } }, 400: err, 429: err, 500: err } } },
+      '/v1/jobs/{job_id}': { get: { operationId: 'getJob', tags: ['plans'], summary: 'Get job status', description: 'Status of an async job: queued, running, completed (with result) or failed (with error).', parameters: [{ name: 'job_id', in: 'path', required: true, description: 'Job identifier from POST /v1/reports.', schema: { type: 'string' } }], responses: { 200: { description: 'Job', content: { 'application/json': { schema: { $ref: '#/components/schemas/Job' } } } }, 404: err, 429: err, 500: err } } },
+      '/ask': { get: { operationId: 'nlwebAskGet', tags: ['search'], summary: 'NLWeb ask (GET)', description: 'NLWeb v0.55 query via GET: ?query=...&streaming=true for text/event-stream. Also served at ' + SITE + '/ask.', parameters: [{ name: 'query', in: 'query', required: true, description: 'The question.', schema: { type: 'string' } }, { name: 'streaming', in: 'query', required: false, description: 'true for SSE.', schema: { type: 'boolean' } }], responses: { 200: { description: 'Results', content: { 'application/json': { schema: { type: 'object' } }, 'text/event-stream': { schema: { type: 'string' } } } }, 400: err, 429: err, 500: err } }, post: { operationId: 'nlwebAsk', tags: ['search'], summary: 'NLWeb ask', description: 'NLWeb v0.55 natural-language query endpoint. Set prefer.streaming=true for text/event-stream.', requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', properties: { query: { type: 'object', properties: { text: { type: 'string', description: 'The question.' } }, required: ['text'] }, prefer: { type: 'object', properties: { streaming: { type: 'boolean' } } } }, required: ['query'] } } } }, responses: { 200: { description: 'Results', content: { 'application/json': { schema: { type: 'object' } }, 'text/event-stream': { schema: { type: 'string' } } } }, 400: err, 429: err, 500: err } } },
     },
     components: {
       securitySchemes: { oauth2: { type: 'oauth2', description: 'Self-serve OAuth 2.0. See ' + SITE + '/auth.md', flows: { clientCredentials: { tokenUrl: BASE + '/oauth/token', scopes: SCOPES }, authorizationCode: { authorizationUrl: BASE + '/oauth/authorize', tokenUrl: BASE + '/oauth/token', refreshUrl: BASE + '/oauth/token', scopes: SCOPES } } } },
@@ -379,7 +394,9 @@ function openapi() {
         BookingRequest: { type: 'object', properties: { name: { type: 'string' }, email: { type: 'string', format: 'email' }, topic: { type: 'string', maxLength: 300 }, language: { type: 'string', enum: LANGS } } },
         BookingLink: { type: 'object', properties: { booking_url: { type: 'string', format: 'uri' }, whatsapp_url: { type: 'string', format: 'uri' }, language: { type: 'string' }, note: { type: 'string' } } },
         TokenInfo: { type: 'object', properties: { client_id: { type: 'string' }, scope: { type: 'string' }, expires_at: { type: 'integer' } } },
-        SearchResults: { type: 'object', properties: { results: { type: 'array', items: { type: 'object', additionalProperties: true } } } },
+        SearchResults: { type: 'object', properties: { query: { type: 'string' }, results: { type: 'array', items: { type: 'object', additionalProperties: true } }, page: { $ref: '#/components/schemas/Page' } } },
+        Page: { type: 'object', description: 'Cursor pagination', properties: { limit: { type: 'integer' }, next_cursor: { type: ['string', 'null'] }, has_more: { type: 'boolean' }, total: { type: 'integer' } }, required: ['limit', 'next_cursor', 'has_more'] },
+        Job: { type: 'object', properties: { job_id: { type: 'string' }, status: { type: 'string', enum: ['queued', 'running', 'completed', 'failed'] }, created_at: { type: 'string', format: 'date-time' }, status_url: { type: 'string', format: 'uri' }, result: { $ref: '#/components/schemas/Comparison' }, error: { type: 'object' } }, required: ['job_id', 'status', 'status_url'] },
       },
     },
   };
@@ -455,6 +472,8 @@ function serverCard() {
 const server = http.createServer(async (req, res) => {
   const reqId = crypto.randomBytes(6).toString('hex');
   res.setHeader('X-Request-Id', reqId);
+  res.setHeader('API-Version', '1');
+  res.setHeader('X-API-Deprecation-Policy', SITE + '/developers.html#versioning');
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, Idempotency-Key, Accept, Mcp-Session-Id, Mcp-Protocol-Version');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
@@ -463,6 +482,8 @@ const server = http.createServer(async (req, res) => {
   let u;
   try { u = new URL(req.url, BASE); } catch (e) { return sendErr(res, apiErr(400, 'bad_url', 'Malformed URL.'), reqId); }
   let pn = u.pathname; if (PREFIX && (pn === PREFIX || pn.startsWith(PREFIX + '/'))) pn = pn.slice(PREFIX.length) || '/';
+  let SANDBOX = false;
+  if (pn === '/sandbox' || pn.startsWith('/sandbox/')) { SANDBOX = true; pn = pn.slice('/sandbox'.length) || '/'; res.setHeader('X-Ltd24-Environment', 'sandbox'); }
   const p = pn.replace(/\/+$/, '') || '/';
   const q = Object.fromEntries(u.searchParams.entries());
   const m = req.method;
@@ -481,6 +502,8 @@ const server = http.createServer(async (req, res) => {
     if (p === '/.well-known/oauth-protected-resource' || p.startsWith('/.well-known/oauth-protected-resource/')) return send(res, 200, prMeta(), { 'Cache-Control': 'public, max-age=3600' });
 
     // REST v1
+    if (p === '/v1') { const t = bearer(req); return send(res, 200, { client_id: t.client_id, scope: t.scope, endpoints: rootIndex().endpoints }); }
+    if (p === '/test-booking' && SANDBOX) return send(res, 200, { sandbox: true, message: 'This is a sandbox booking page. Nothing was booked.' });
     if (p.startsWith('/v1/')) {
       const L = lang(q.language);
       if (p === '/v1/company') { if (m !== 'GET') throw apiErr(405, 'method_not_allowed', 'Use GET.', null, { allow: 'GET' }); return send(res, 200, companyInfo(L)); }
@@ -493,7 +516,34 @@ const server = http.createServer(async (req, res) => {
       }
       if (p === '/v1/compare') { if (m !== 'GET') throw apiErr(405, 'method_not_allowed', 'Use GET.', null, { allow: 'GET' }); return send(res, 200, compare(q.countries ? q.countries.split(',') : null, L)); }
       if (p === '/v1/recommendations') { if (m !== 'GET') throw apiErr(405, 'method_not_allowed', 'Use GET.', null, { allow: 'GET' }); return send(res, 200, recommend(q, L)); }
-      if (p === '/v1/search') { if (!q.q) throw apiErr(400, 'missing_query', 'Query parameter "q" is required.', 'Example: /v1/search?q=VAT%20UK'); return send(res, 200, { query: q.q, results: ask(q.q, L) }); }
+      if (p === '/v1/search') {
+        if (!q.q) throw apiErr(400, 'missing_query', 'Query parameter "q" is required.', 'Example: /v1/search?q=VAT%20UK');
+        const all = ask(q.q, L, 50);
+        const limit = Math.max(1, Math.min(50, parseInt(q.limit || '10', 10) || 10));
+        let start = 0; if (q.cursor) { try { start = parseInt(fromB64u(q.cursor), 10) || 0; } catch (e) { throw apiErr(400, 'invalid_cursor', 'The cursor is not valid.', 'Use next_cursor from the previous response.'); } }
+        const items = all.slice(start, start + limit); const more = start + limit < all.length;
+        return send(res, 200, { query: q.q, results: items, page: { limit, next_cursor: more ? b64u(String(start + limit)) : null, has_more: more, total: all.length } });
+      }
+      if (p === '/v1/reports') {
+        if (m !== 'POST') throw apiErr(405, 'method_not_allowed', 'Use POST.', null, { allow: 'POST' });
+        const b = parseBody(await readBody(req), req.headers['content-type']);
+        const key = req.headers['idempotency-key'];
+        const prev = idem(req, key && 'rep:' + key);
+        if (prev) return send(res, prev.status, prev.body, { 'Idempotent-Replayed': 'true', Location: prev.body.status_url });
+        const id = 'job_' + crypto.randomBytes(8).toString('hex');
+        const job = { job_id: id, status: 'queued', created_at: new Date().toISOString(), status_url: BASE + (SANDBOX ? '/sandbox' : '') + '/v1/jobs/' + id, request: { countries: b.countries || null, language: lang(b.language) } };
+        JOBS.set(id, Object.assign({ _t: Date.now(), _b: b }, job)); if (JOBS.size > 1000) { const old = Date.now() - 86400000; for (const [k, v] of JOBS) if (v._t < old) JOBS.delete(k); }
+        idemSave(key && 'rep:' + key, 202, job);
+        return send(res, 202, job, { Location: job.status_url, 'Retry-After': '1' });
+      }
+      if (p.startsWith('/v1/jobs/')) {
+        const id = p.split('/')[3]; const j = JOBS.get(id);
+        if (!j) throw apiErr(404, 'job_not_found', 'No job with this id.', 'Create one with POST /v1/reports.');
+        const done = Date.now() - j._t > 1000;
+        const out = { job_id: j.job_id, status: done ? 'completed' : 'running', created_at: j.created_at, status_url: j.status_url };
+        if (done) { try { out.result = compare(j._b.countries ? [].concat(j._b.countries) : null, lang(j._b.language)); } catch (e) { out.status = 'failed'; out.error = { code: e.code || 'error', detail: e.message }; } }
+        return send(res, 200, out, done ? {} : { 'Retry-After': '1' });
+      }
       if (p === '/v1/whoami') { const t = bearer(req); return send(res, 200, { client_id: t.client_id, scope: t.scope, expires_at: t.exp }); }
       if (p === '/v1/booking-links') {
         if (m !== 'POST') throw apiErr(405, 'method_not_allowed', 'Use POST.', null, { allow: 'POST' });
@@ -504,6 +554,7 @@ const server = http.createServer(async (req, res) => {
         const b = parseBody(await readBody(req), req.headers['content-type']);
         if (b.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(b.email)) throw apiErr(422, 'invalid_email', '"email" is not a valid address.', 'Send a valid email or omit the field.');
         const out = bookingLink(b, lang(b.language || q.language));
+        if (SANDBOX) { out.booking_url = BASE + '/sandbox/test-booking?ref=' + crypto.randomBytes(4).toString('hex'); out.whatsapp_url = null; out.sandbox = true; out.note = 'Sandbox: test link only, no real booking page.'; }
         idemSave(key && t.client_id + ':' + key, 201, out);
         return send(res, 201, out);
       }
@@ -541,15 +592,15 @@ const server = http.createServer(async (req, res) => {
       }
       if (!text) throw apiErr(400, 'missing_query', 'Provide query.text.', 'POST {"query":{"text":"How much is a UK LTD?"}}');
       const results = ask(text, L);
-      const meta = { response_type: 'list', version: '0.55', site: SITE };
+      const meta = { response_type: 'answer', version: '0.55', site: SITE };
       if (streaming) {
         res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' });
-        res.write('event: start\ndata: ' + JSON.stringify({ _meta: meta, query: text }) + '\n\n');
-        for (const r of results) res.write('event: result\ndata: ' + JSON.stringify(r) + '\n\n');
-        res.write('event: complete\ndata: ' + JSON.stringify({ count: results.length }) + '\n\n');
+        res.write('event: start\ndata: ' + JSON.stringify({ type: 'start', _meta: meta, query: { text } }) + '\n\n');
+        for (const r of results) res.write('event: result\ndata: ' + JSON.stringify({ type: 'result', _meta: meta, results: [r] }) + '\n\n');
+        res.write('event: complete\ndata: ' + JSON.stringify({ type: 'complete', _meta: meta, count: results.length }) + '\n\n');
         return res.end();
       }
-      return send(res, 200, { _meta: meta, query: text, results });
+      return send(res, 200, { _meta: meta, query: { text }, results });
     }
 
     // OAuth
