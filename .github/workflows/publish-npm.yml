@@ -24,10 +24,12 @@ jobs:
         run: echo "ok=${{ secrets.NPM_TOKEN != '' }}" >> "$GITHUB_OUTPUT"
       - name: Smoke test
         run: node cli.js --help && node -e "require('./index.js')"
-      - name: Publish (skipped if this version is already on npm)
+      - name: Update npm (staged publishing)
+        run: npm install -g npm@latest && npm --version
+      - name: Stage for approval on npmjs.com (skipped if this version is already on npm)
         if: steps.tok.outputs.ok == 'true'
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           V=$(node -p "require('./package.json').version")
-          if npm view "ltd24@$V" version >/dev/null 2>&1; then echo "ltd24@$V already published"; else npm publish --provenance --access public; fi
+          if npm view "ltd24@$V" version >/dev/null 2>&1; then echo "ltd24@$V already published"; else npm stage publish --provenance --access public; fi
